@@ -121,8 +121,11 @@ def main():
     while True:
         started = time.time()
         try:
-            admin.poll_admin()
-            admin.monitor(current_price)
+            try:
+                admin.poll_admin()
+                admin.monitor(current_price)
+            except Exception:
+                log.exception("Admin results subsystem failed; continuing market scan")
             symbols = universe()
             log.info("Scanning %d active USDT perpetual symbols", len(symbols))
             found = []
