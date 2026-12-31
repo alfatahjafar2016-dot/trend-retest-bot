@@ -63,7 +63,9 @@ def open_trade(strategy, signal):
         count = db.execute("SELECT COUNT(*) n FROM trades WHERE status='OPEN'").fetchone()["n"]
         if count >= MAX_OPEN:
             return False, "بلغت المحفظة الحد الأقصى للصفقات المفتوحة."
-        if db.execute("SELECT COUNT(*) n FROM trades WHERE status='OPEN'").fetchone()["n"] * MARGIN_PER_TRADE + MARGIN_PER_TRADE > START_BALANCE:
+        used = count * MARGIN_PER_TRADE
+        realized = db.execute("SELECT COALESCE(SUM(pnl),0) p FROM trades WHERE status!='OPEN'").fetchone()["p"]
+        if START_BALANCE + realized - used < MARGIN_PER_TRADE:
             return False, "الهامش المتاح لا يكفي."
         db.execute("""INSERT INTO trades(strategy,symbol,side,entry,stop,target,opened_at,status,margin,notional)
                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
@@ -97,7 +99,9 @@ def monitor(get_price):
                 elif hit_target:
                     close_trade(db, trade, price, "WIN")
                 elif age >= MAX_AGE_SECONDS:
-                    close_trade(db, trade, price, "TIME_CLOSED")
+                    move = (price / trade["entry"] - 1.0) if trade["side"] == "LONG" else (trade["entry"] / price - 1.0)
+                    estimated_pnl = trade["notional"] * move - trade["notional"] * ROUND_TRIP_COST_PCT / 100.0
+                    close_trade(db, trade, price, "TIME_WIN" if estimated_pnl >= 0 else "TIME_LOSS")
             except Exception:
                 log.exception("Could not monitor %s", trade["symbol"])
         db.commit()
@@ -113,7 +117,7 @@ def stats():
         opened = db.execute("SELECT COUNT(*) n FROM trades WHERE status='OPEN'").fetchone()["n"]
         realized = db.execute("SELECT COALESCE(SUM(pnl),0) p FROM trades WHERE status!='OPEN'").fetchone()["p"]
         closed = db.execute("SELECT COUNT(*) n FROM trades WHERE status!='OPEN'").fetchone()["n"]
-        wins = db.execute("SELECT COUNT(*) n FROM trades WHERE status='WIN'").fetchone()["n"]
+        wins = db.execute("SELECT COUNT(*) n FROM trades WHERE status IN ('WIN','TIME_WIN')").fetchone()["n"]
         return {"opened": opened, "realized": realized, "closed": closed, "wins": wins,
                 "rows": rows, "by_strategy": by_strategy}
 
