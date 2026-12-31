@@ -182,8 +182,9 @@ def handle_update(update):
         send(chat_id, "الصفقات المفتوحة:\n" + ("\n".join(f"{r['strategy']} | {r['symbol']} {r['side']} | دخول {r['entry']:.8g}" for r in rows) if rows else "لا توجد صفقات مفتوحة."))
     elif command in ("الصفقات الرابحة", "/wins", "الصفقات الخاسرة", "/losses"):
         status = "WIN" if command in ("الصفقات الرابحة", "/wins") else "LOSS"
+        statuses = ("WIN", "TIME_WIN") if status == "WIN" else ("LOSS", "TIME_LOSS")
         with connect() as db:
-            rows = db.execute("SELECT strategy,symbol,side,pnl FROM trades WHERE status=? ORDER BY closed_at DESC LIMIT 30", (status,)).fetchall()
+            rows = db.execute("SELECT strategy,symbol,side,pnl FROM trades WHERE status IN (?,?) ORDER BY closed_at DESC LIMIT 30", statuses).fetchall()
         send(chat_id, ("الصفقات الرابحة:\n" if status == "WIN" else "الصفقات الخاسرة:\n") +
              ("\n".join(f"{r['symbol']} {r['side']} | {r['strategy']} | {r['pnl']:+.2f} USDT" for r in rows) if rows else "لا توجد نتائج بعد."))
     elif command in ("إيقاف التوصيات", "/pause"):
