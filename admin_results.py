@@ -77,7 +77,7 @@ def open_trade(strategy, signal):
 
 
 def close_trade(db, trade, price, status):
-    move = (price / trade["entry"] - 1.0) if trade["side"] == "LONG" else (trade["entry"] / price - 1.0)
+    move = (price - trade["entry"]) / trade["entry"] if trade["side"] == "LONG" else (trade["entry"] - price) / trade["entry"]
     pnl = trade["notional"] * move - trade["notional"] * ROUND_TRIP_COST_PCT / 100.0
     db.execute("UPDATE trades SET status=?,closed_at=?,exit_price=?,pnl=? WHERE id=?",
                (status, time.time(), price, pnl, trade["id"]))
