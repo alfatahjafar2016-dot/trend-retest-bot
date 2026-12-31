@@ -22,8 +22,16 @@ MAX_AGE_SECONDS = 30 * 60
 api = requests.Session()
 
 
+class ClosingConnection(sqlite3.Connection):
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            return super().__exit__(exc_type, exc, tb)
+        finally:
+            self.close()
+
+
 def connect():
-    db = sqlite3.connect(DB_PATH, timeout=20)
+    db = sqlite3.connect(DB_PATH, timeout=20, factory=ClosingConnection)
     db.row_factory = sqlite3.Row
     db.execute("""CREATE TABLE IF NOT EXISTS trades (
         id INTEGER PRIMARY KEY AUTOINCREMENT, strategy TEXT NOT NULL,
