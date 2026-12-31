@@ -76,16 +76,16 @@ def candles(symbol, interval):
 def format_signal(name, signal):
     side = "شراء (LONG)" if signal["side"] == "LONG" else "بيع (SHORT)"
     targets = signal.get("targets") or []
-    target_text = "\\n".join(f"الهدف {i}: {value:.10g}" for i, value in enumerate(targets, 1))
-    return ("📊 توصية تداول جديدة\\n"
-            f"الاستراتيجية: {name}\\n"
-            f"العملة: {signal['symbol']}\\n"
-            f"الاتجاه: {side}\\n"
-            f"قوة الإشارة: {signal.get('strength', 'غير محددة')} ({signal.get('score', '?')}/8)\\n"
-            f"سعر الدخول: {signal['entry']:.10g}\\n"
-            f"وقف الخسارة: {signal['stop']:.10g}\\n{target_text}\\n"
-            "المنصة: Binance Futures\\n"
-            "مدة صلاحية الإشارة: 30 دقيقة\\n"
+    target_text = "\n".join(f"الهدف {i}: {value:.10g}" for i, value in enumerate(targets, 1))
+    return ("📊 توصية تداول جديدة\n"
+            f"الاستراتيجية: {name}\n"
+            f"العملة: {signal['symbol']}\n"
+            f"الاتجاه: {side}\n"
+            f"قوة الإشارة: {signal.get('strength', 'غير محددة')} ({signal.get('score', '?')}/8)\n"
+            f"سعر الدخول: {signal['entry']:.10g}\n"
+            f"وقف الخسارة: {signal['stop']:.10g}\n{target_text}\n"
+            "المنصة: Binance Futures\n"
+            "مدة صلاحية الإشارة: 30 دقيقة\n"
             "تنبيه: توصية فقط؛ لا يتم إرسال أوامر إلى Binance.")
 
 
