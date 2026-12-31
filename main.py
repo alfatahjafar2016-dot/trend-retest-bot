@@ -1,4 +1,4 @@
-"""Signal-only Binance USD-M Futures scanner for both supplied strategies."""
+"""Signal scanner and simulated portfolio tracker for two Binance Futures strategies."""
 import importlib.util
 import logging
 import os
@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 
 import pandas as pd
 import requests
+
+import admin_results as admin
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 STRATEGY_PATH = os.path.join(ROOT, "smart_money_strategy (1).py")
@@ -41,8 +43,7 @@ def send_telegram(text):
         log.error("BOT_TOKEN or CHAT_ID is missing; message not sent.")
         return False
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    response = requests.post(url, json={"chat_id": CHAT_ID, "text": text},
-                             timeout=15)
+    response = requests.post(url, json={"chat_id": CHAT_ID, "text": text}, timeout=15)
     response.raise_for_status()
     data = response.json()
     if not data.get("ok"):
@@ -54,25 +55,19 @@ def universe():
     info = get_json("/fapi/v1/exchangeInfo")
     tickers = get_json("/fapi/v1/ticker/24hr")
     volumes = {t["symbol"]: float(t.get("quoteVolume", 0)) for t in tickers}
-    symbols = [
-        s["symbol"] for s in info["symbols"]
-        if s.get("status") == "TRADING"
-        and s.get("contractType") == "PERPETUAL"
-        and s.get("quoteAsset") == "USDT"
-    ]
+    symbols = [s["symbol"] for s in info["symbols"]
+               if s.get("status") == "TRADING"
+               and s.get("contractType") == "PERPETUAL"
+               and s.get("quoteAsset") == "USDT"]
     symbols.sort(key=lambda sym: volumes.get(sym, 0), reverse=True)
     return symbols[:MAX_SYMBOLS]
 
 
 def candles(symbol, interval):
-    raw = get_json("/fapi/v1/klines",
-                   {"symbol": symbol, "interval": interval, "limit": 220})
-    columns = ["open_time", "open", "high", "low", "close", "volume",
-               "close_time", "quote_volume", "trades", "taker_buy_base",
-               "taker_buy_quote", "ignore"]
-    frame = pd.DataFrame(raw, columns=columns)
-    # Exclude the still-forming candle.
-    frame = frame.iloc[:-1].copy()
+    raw = get_json("/fapi/v1/klines", {"symbol": symbol, "interval": interval, "limit": 220})
+    columns = ["open_time", "open", "high", "low", "close", "volume", "close_time",
+               "quote_volume", "trades", "taker_buy_base", "taker_buy_quote", "ignore"]
+    frame = pd.DataFrame(raw, columns=columns).iloc[:-1].copy()
     for col in ("open", "high", "low", "close", "volume", "quote_volume"):
         frame[col] = pd.to_numeric(frame[col], errors="coerce")
     return frame.reset_index(drop=True)
@@ -81,23 +76,17 @@ def candles(symbol, interval):
 def format_signal(name, signal):
     side = "شراء (LONG)" if signal["side"] == "LONG" else "بيع (SHORT)"
     targets = signal.get("targets") or []
-    target_text = "\n".join(
-        f"الهدف {i}: {value:.10g}" for i, value in enumerate(targets, 1)
-    )
-    return (
-        "📊 توصية تداول جديدة\n"
-        f"الاستراتيجية: {name}\n"
-        f"العملة: {signal['symbol']}\n"
-        f"الاتجاه: {side}\n"
-        f"قوة الإشارة: {signal.get('strength', 'غير محددة')} "
-        f"({signal.get('score', '?')}/8)\n"
-        f"سعر الدخول: {signal['entry']:.10g}\n"
-        f"وقف الخسارة: {signal['stop']:.10g}\n"
-        f"{target_text}\n"
-        "المنصة: Binance Futures\n"
-        "مدة صلاحية الإشارة: 30 دقيقة\n"
-        "تنبيه: توصية فقط؛ البوت لا ينفذ أوامر تداول."
-    )
+    target_text = "\\n".join(f"الهدف {i}: {value:.10g}" for i, value in enumerate(targets, 1))
+    return ("📊 توصية تداول جديدة\\n"
+            f"الاستراتيجية: {name}\\n"
+            f"العملة: {signal['symbol']}\\n"
+            f"الاتجاه: {side}\\n"
+            f"قوة الإشارة: {signal.get('strength', 'غير محددة')} ({signal.get('score', '?')}/8)\\n"
+            f"سعر الدخول: {signal['entry']:.10g}\\n"
+            f"وقف الخسارة: {signal['stop']:.10g}\\n{target_text}\\n"
+            "المنصة: Binance Futures\\n"
+            "مدة صلاحية الإشارة: 30 دقيقة\\n"
+            "تنبيه: توصية فقط؛ لا يتم إرسال أوامر إلى Binance.")
 
 
 def scan_symbol(symbol):
@@ -105,15 +94,12 @@ def scan_symbol(symbol):
         frames = {tf: candles(symbol, tf) for tf in TIMEFRAMES}
         price = float(get_json("/fapi/v1/ticker/price", {"symbol": symbol})["price"])
         now = datetime.now(timezone.utc)
+        builders = (("Smart Money", strategy.build_scalp_signal),
+                    ("Explosive 5M", strategy.build_explosive_signal))
         signals = []
-        builders = (
-            ("Smart Money", strategy.build_scalp_signal),
-            ("Explosive 5M", strategy.build_explosive_signal),
-        )
         for name, builder in builders:
-            diagnostics = {}
-            signal = builder(symbol, price, frames["1h"], frames["15m"],
-                             frames["5m"], now, diagnostics=diagnostics)
+            signal = builder(symbol, price, frames["1h"], frames["15m"], frames["5m"],
+                             now, diagnostics={})
             if signal:
                 signals.append((name, signal))
         return signals
@@ -122,13 +108,21 @@ def scan_symbol(symbol):
         return []
 
 
+def current_price(symbol):
+    return float(get_json("/fapi/v1/ticker/price", {"symbol": symbol})["price"])
+
+
 def main():
     if not BOT_TOKEN or not CHAT_ID:
         log.warning("Set BOT_TOKEN and CHAT_ID in hosting environment variables.")
-    log.info("Starting dual-strategy signal scanner; max symbols=%s", MAX_SYMBOLS)
+    if not os.getenv("ADMIN_BOT_TOKEN") or not os.getenv("ADMIN_USER_ID"):
+        log.warning("Admin dashboard disabled: set ADMIN_BOT_TOKEN and ADMIN_USER_ID.")
+    log.info("Starting dual-strategy scanner; max symbols=%s", MAX_SYMBOLS)
     while True:
         started = time.time()
         try:
+            admin.poll_admin()
+            admin.monitor(current_price)
             symbols = universe()
             log.info("Scanning %d active USDT perpetual symbols", len(symbols))
             found = []
@@ -144,13 +138,16 @@ def main():
                 try:
                     if send_telegram(format_signal(name, signal)):
                         last_sent[key] = now_ts
+                        if admin.enabled():
+                            opened, reason = admin.open_trade(name, signal)
+                            if not opened:
+                                log.info("No simulated position for %s: %s", signal["symbol"], reason)
                         log.info("Sent %s %s %s", name, signal["symbol"], signal["side"])
                 except Exception:
-                    log.exception("Telegram send failed for %s", signal["symbol"])
+                    log.exception("Signal handling failed for %s", signal["symbol"])
         except Exception:
             log.exception("Scan cycle failed")
-        elapsed = time.time() - started
-        time.sleep(max(1, SCAN_INTERVAL - elapsed))
+        time.sleep(max(1, SCAN_INTERVAL - (time.time() - started)))
 
 
 if __name__ == "__main__":
