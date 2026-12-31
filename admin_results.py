@@ -99,7 +99,7 @@ def monitor(get_price):
                 elif hit_target:
                     close_trade(db, trade, price, "WIN")
                 elif age >= MAX_AGE_SECONDS:
-                    move = (price / trade["entry"] - 1.0) if trade["side"] == "LONG" else (trade["entry"] / price - 1.0)
+                    move = (price - trade["entry"]) / trade["entry"] if trade["side"] == "LONG" else (trade["entry"] - price) / trade["entry"]
                     estimated_pnl = trade["notional"] * move - trade["notional"] * ROUND_TRIP_COST_PCT / 100.0
                     close_trade(db, trade, price, "TIME_WIN" if estimated_pnl >= 0 else "TIME_LOSS")
             except Exception:
