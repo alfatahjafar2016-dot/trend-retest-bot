@@ -111,8 +111,8 @@ def stats():
     with connect() as db:
         rows = db.execute("SELECT status, COUNT(*) n, COALESCE(SUM(pnl),0) pnl FROM trades GROUP BY status").fetchall()
         by_strategy = db.execute("""SELECT strategy, COUNT(*) total,
-            SUM(CASE WHEN status='WIN' THEN 1 ELSE 0 END) wins,
-            SUM(CASE WHEN status='LOSS' THEN 1 ELSE 0 END) losses,
+            SUM(CASE WHEN status IN ('WIN','TIME_WIN') THEN 1 ELSE 0 END) wins,
+            SUM(CASE WHEN status IN ('LOSS','TIME_LOSS') THEN 1 ELSE 0 END) losses,
             COALESCE(SUM(pnl),0) pnl FROM trades WHERE status!='OPEN' GROUP BY strategy""").fetchall()
         opened = db.execute("SELECT COUNT(*) n FROM trades WHERE status='OPEN'").fetchone()["n"]
         realized = db.execute("SELECT COALESCE(SUM(pnl),0) p FROM trades WHERE status!='OPEN'").fetchone()["p"]
@@ -139,7 +139,7 @@ def wallet_text():
 def results_text():
     s = stats()
     lines = ["📊 نتائج الاستراتيجيات", f"الصفقات المكتملة: {s['closed']}",
-             f"الرابحة: {s['wins']}", f"الخاسرة: {sum(r['n'] for r in s['rows'] if r['status']=='LOSS')}",
+             f"الرابحة: {s['wins']}", f"الخاسرة: {sum(r['n'] for r in s['rows'] if r['status'] in ('LOSS', 'TIME_LOSS'))}",
              f"الصافي المحقق: {s['realized']:+.2f} USDT", ""]
     for r in s["by_strategy"]:
         total = r["total"] or 0
