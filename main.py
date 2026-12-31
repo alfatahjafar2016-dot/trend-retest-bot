@@ -3,6 +3,7 @@ import importlib.util
 import logging
 import os
 import time
+import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
@@ -112,7 +113,20 @@ def current_price(symbol):
     return float(get_json("/fapi/v1/ticker/price", {"symbol": symbol})["price"])
 
 
+def admin_poll_loop():
+    """Handle admin Telegram updates independently from the market scan."""
+    log.info("Admin command listener started")
+    while True:
+        try:
+            admin.poll_admin()
+        except Exception:
+            log.exception("Admin command listener failed")
+            time.sleep(2)
+
+
 def main():
+    if os.getenv("ADMIN_BOT_TOKEN") and os.getenv("ADMIN_USER_ID"):
+        threading.Thread(target=admin_poll_loop, name="admin-poll", daemon=True).start()
     if not BOT_TOKEN or not CHAT_ID:
         log.warning("Set BOT_TOKEN and CHAT_ID in hosting environment variables.")
     if not os.getenv("ADMIN_BOT_TOKEN") or not os.getenv("ADMIN_USER_ID"):
@@ -122,7 +136,6 @@ def main():
         started = time.time()
         try:
             try:
-                admin.poll_admin()
                 admin.monitor(current_price)
             except Exception:
                 log.exception("Admin results subsystem failed; continuing market scan")
