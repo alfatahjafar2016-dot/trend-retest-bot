@@ -1,5 +1,7 @@
 """Paper portfolio and admin Telegram dashboard for signal outcomes."""
 import json
+import csv
+import io
 import logging
 import os
 import sqlite3
@@ -148,18 +150,64 @@ def results_text():
     return "\n".join(lines)
 
 
+def admin_keyboard():
+    return {"keyboard": [
+        [{"text": "📊 الإحصائيات"}, {"text": "💰 المحفظة"}],
+        [{"text": "🟢 الصفقات الرابحة"}, {"text": "🔴 الصفقات الخاسرة"}],
+        [{"text": "▶️ تشغيل التوصيات"}, {"text": "⏸ إيقاف التوصيات"}],
+        [{"text": "📥 تصدير تقرير الصفقات"}],
+        [{"text": "🧹 تصفير بيانات البوت"}],
+    ], "resize_keyboard": True, "is_persistent": True}
+
+
 def send(chat_id, message):
     if not ADMIN_TOKEN:
         return
     r = api.post(f"https://api.telegram.org/bot{ADMIN_TOKEN}/sendMessage",
                  json={"chat_id": chat_id, "text": message,
-                       "reply_markup": {"keyboard": [
-                           [{"text": "الإحصائيات"}, {"text": "المحفظة"}],
-                           [{"text": "الصفقات المفتوحة"}, {"text": "الصفقات الرابحة"}],
-                           [{"text": "الصفقات الخاسرة"}, {"text": "إيقاف التوصيات"}],
-                           [{"text": "تشغيل التوصيات"}]], "resize_keyboard": True}},
+                       "reply_markup": admin_keyboard()},
                  timeout=15)
     r.raise_for_status()
+
+
+def send_trade_report(chat_id):
+    if not ADMIN_TOKEN:
+        return
+    with connect() as db:
+        rows = db.execute("""SELECT id,strategy,symbol,side,entry,stop,target,opened_at,
+                             closed_at,exit_price,pnl,status,margin,notional
+                             FROM trades ORDER BY opened_at""").fetchall()
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["id", "strategy", "symbol", "side", "entry", "stop", "target",
+                     "opened_at_utc", "closed_at_utc", "exit_price", "net_pnl",
+                     "status", "margin", "notional"])
+    for row in rows:
+        values = dict(row)
+        for key in ("opened_at", "closed_at"):
+            if values[key] is not None:
+                values[key] = datetime.fromtimestamp(values[key], timezone.utc).isoformat()
+        writer.writerow([values.get(k) for k in
+                         ("id", "strategy", "symbol", "side", "entry", "stop", "target",
+                          "opened_at", "closed_at", "exit_price", "pnl", "status",
+                          "margin", "notional")])
+    payload = output.getvalue().encode("utf-8-sig")
+    response = api.post(
+        f"https://api.telegram.org/bot{ADMIN_TOKEN}/sendDocument",
+        data={"chat_id": chat_id, "caption": "تقرير صفقات بوت الارتداد"},
+        files={"document": ("trend_retest_trades.csv", payload, "text/csv")},
+        timeout=30,
+    )
+    response.raise_for_status()
+
+
+def reset_trades():
+    with connect() as db:
+        db.execute("DELETE FROM trades")
+        db.commit()
+
+
+RESET_CONFIRMATIONS = set()
 
 
 def handle_update(update):
@@ -170,30 +218,52 @@ def handle_update(update):
     if not chat_id or not ADMIN_USER_ID or str(user.get("id")) != ADMIN_USER_ID:
         return
     command = (message.get("text") or "").strip()
+
     if command in ("/start", "ابدأ"):
-        send(chat_id, "لوحة إدارة نتائج الاستراتيجيتين جاهزة.")
-    elif command in ("الإحصائيات", "/stats"):
+        send(chat_id, "لوحة إدارة بوت الارتداد جاهزة.")
+    elif command in ("الإحصائيات", "📊 الإحصائيات", "/stats"):
         send(chat_id, results_text())
-    elif command in ("المحفظة", "/wallet"):
+    elif command in ("المحفظة", "💰 المحفظة", "/wallet"):
         send(chat_id, wallet_text())
     elif command in ("الصفقات المفتوحة", "/open"):
         with connect() as db:
             rows = db.execute("SELECT strategy,symbol,side,entry FROM trades WHERE status='OPEN' ORDER BY opened_at").fetchall()
-        send(chat_id, "الصفقات المفتوحة:\n" + ("\n".join(f"{r['strategy']} | {r['symbol']} {r['side']} | دخول {r['entry']:.8g}" for r in rows) if rows else "لا توجد صفقات مفتوحة."))
-    elif command in ("الصفقات الرابحة", "/wins", "الصفقات الخاسرة", "/losses"):
-        status = "WIN" if command in ("الصفقات الرابحة", "/wins") else "LOSS"
-        statuses = ("WIN", "TIME_WIN") if status == "WIN" else ("LOSS", "TIME_LOSS")
+        send(chat_id, "الصفقات المفتوحة:\n" + ("\n".join(
+            f"{r['strategy']} | {r['symbol']} {r['side']} | دخول {r['entry']:.8g}"
+            for r in rows) if rows else "لا توجد صفقات مفتوحة."))
+    elif command in ("الصفقات الرابحة", "🟢 الصفقات الرابحة", "/wins",
+                     "الصفقات الخاسرة", "🔴 الصفقات الخاسرة", "/losses"):
+        is_win = command in ("الصفقات الرابحة", "🟢 الصفقات الرابحة", "/wins")
+        statuses = ("WIN", "TIME_WIN") if is_win else ("LOSS", "TIME_LOSS")
         with connect() as db:
-            rows = db.execute("SELECT strategy,symbol,side,pnl FROM trades WHERE status IN (?,?) ORDER BY closed_at DESC LIMIT 30", statuses).fetchall()
-        send(chat_id, ("الصفقات الرابحة:\n" if status == "WIN" else "الصفقات الخاسرة:\n") +
-             ("\n".join(f"{r['symbol']} {r['side']} | {r['strategy']} | {r['pnl']:+.2f} USDT" for r in rows) if rows else "لا توجد نتائج بعد."))
-    elif command in ("إيقاف التوصيات", "/pause"):
+            rows = db.execute("""SELECT strategy,symbol,side,pnl,status FROM trades
+                                 WHERE status IN (?,?) ORDER BY closed_at DESC LIMIT 50""",
+                              statuses).fetchall()
+        title = "🟢 الصفقات الرابحة:" if is_win else "🔴 الصفقات الخاسرة:"
+        send(chat_id, title + "\n" + ("\n".join(
+            f"{r['symbol']} {r['side']} | {r['strategy']} | {r['pnl']:+.2f} USDT | {r['status']}"
+            for r in rows) if rows else "لا توجد نتائج بعد."))
+    elif command in ("إيقاف التوصيات", "⏸ إيقاف التوصيات", "/pause"):
         set_enabled(False)
-        send(chat_id, "تم إيقاف فتح صفقات المحفظة الافتراضية. يستمر فحص السوق.")
-    elif command in ("تشغيل التوصيات", "/resume"):
+        send(chat_id, "تم إيقاف تسجيل التوصيات في محفظة النتائج. يستمر فحص السوق وإرسال التنبيهات.")
+    elif command in ("تشغيل التوصيات", "▶️ تشغيل التوصيات", "/resume"):
         set_enabled(True)
-        send(chat_id, "تم تشغيل فتح صفقات المحفظة الافتراضية.")
-
+        send(chat_id, "تم تشغيل تسجيل التوصيات في محفظة النتائج.")
+    elif command in ("تصدير تقرير الصفقات", "📥 تصدير تقرير الصفقات", "/export"):
+        send_trade_report(chat_id)
+    elif command in ("تصفير بيانات البوت", "🧹 تصفير بيانات البوت"):
+        RESET_CONFIRMATIONS.add(str(chat_id))
+        send(chat_id, "⚠️ سيؤدي التصفير إلى حذف جميع الصفقات المفتوحة والمغلقة من سجل بوت الإدارة وإعادة الإحصائيات إلى الصفر. إعدادات الاستراتيجية وتشغيل الفحص لن تتغير.\nإذا كنت متأكداً أرسل: تأكيد تصفير البيانات")
+    elif command == "تأكيد تصفير البيانات":
+        if str(chat_id) not in RESET_CONFIRMATIONS:
+            send(chat_id, "لا يوجد طلب تصفير معلّق.")
+            return
+        RESET_CONFIRMATIONS.discard(str(chat_id))
+        reset_trades()
+        send(chat_id, "تم تصفير سجل نتائج بوت الارتداد. المحفظة تبدأ من 50 USDT والإحصائيات من الصفر. إعدادات الاستراتيجية لم تتغير.")
+    elif command in ("إلغاء التصفير", "إلغاء"):
+        RESET_CONFIRMATIONS.discard(str(chat_id))
+        send(chat_id, "تم إلغاء التصفير.")
 
 def poll_admin():
     if not ADMIN_TOKEN or not ADMIN_USER_ID:
