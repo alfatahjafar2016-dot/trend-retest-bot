@@ -14,8 +14,8 @@ log = logging.getLogger("trend-retest-admin")
 ADMIN_TOKEN = os.getenv("ADMIN_BOT_TOKEN", "").strip()
 ADMIN_USER_ID = os.getenv("ADMIN_USER_ID", "").strip()
 DB_PATH = os.getenv("RESULTS_DB_PATH", os.path.join(os.path.dirname(__file__), "results.sqlite3"))
-START_BALANCE = 50.0
-MARGIN_PER_TRADE = 5.0
+START_BALANCE = 200.0
+MARGIN_PER_TRADE = 50.0
 LEVERAGE = 10
 NOTIONAL = MARGIN_PER_TRADE * LEVERAGE
 MAX_OPEN = 10
@@ -65,7 +65,7 @@ def open_trade(strategy, signal):
         count = db.execute("SELECT COUNT(*) n FROM trades WHERE status='OPEN'").fetchone()["n"]
         if count >= MAX_OPEN:
             return False, "بلغت المحفظة الحد الأقصى للصفقات المفتوحة."
-        used = count * MARGIN_PER_TRADE
+        used = db.execute("SELECT COALESCE(SUM(margin),0) m FROM trades WHERE status='OPEN'").fetchone()["m"]
         realized = db.execute("SELECT COALESCE(SUM(pnl),0) p FROM trades WHERE status!='OPEN'").fetchone()["p"]
         if START_BALANCE + realized - used < MARGIN_PER_TRADE:
             return False, "الهامش المتاح لا يكفي."
@@ -126,7 +126,8 @@ def stats():
 
 def wallet_text():
     s = stats()
-    used = s["opened"] * MARGIN_PER_TRADE
+    with connect() as db:
+        used = db.execute("SELECT COALESCE(SUM(margin),0) m FROM trades WHERE status='OPEN'").fetchone()["m"]
     available = START_BALANCE + s["realized"] - used
     return ("💼 المحفظة الافتراضية\n"
             f"رأس المال الابتدائي: {START_BALANCE:.2f} USDT\n"
@@ -260,7 +261,7 @@ def handle_update(update):
             return
         RESET_CONFIRMATIONS.discard(str(chat_id))
         reset_trades()
-        send(chat_id, "تم تصفير سجل نتائج بوت الارتداد. المحفظة تبدأ من 50 USDT والإحصائيات من الصفر. إعدادات الاستراتيجية لم تتغير.")
+        send(chat_id, "تم تصفير سجل نتائج بوت الارتداد. المحفظة تبدأ من 200 USDT والإحصائيات من الصفر. إعدادات الاستراتيجية لم تتغير.")
     elif command in ("إلغاء التصفير", "إلغاء"):
         RESET_CONFIRMATIONS.discard(str(chat_id))
         send(chat_id, "تم إلغاء التصفير.")
